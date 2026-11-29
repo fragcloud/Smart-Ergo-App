@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-pub const DEFAULT_HOST: &str = "broker.hivemq.com";
+pub const DEFAULT_HOST: &str = "20.205.43.97";
 pub const DEFAULT_PORT: u16 = 1883;
 pub const DEFAULT_BASE_TOPIC: &str = "pens/uC2/smartergo";
 

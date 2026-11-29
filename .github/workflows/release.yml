@@ -50,13 +50,10 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             checksums.txt
           body: |
-            ## Smart Ergo 1.0.0 — Rilis Final Aplikasi Desktop (Paket 4)
+            ## Smart Ergo 1.0.1 — Default Broker Mosquitto VM (`20.205.43.97`)
 
-            - Dashboard kendali & telemetri offline-safe (Chart.js & font lokal, tanpa CDN)
-            - Backend MQTT latar (`rumqttc`, TCP polos port 1883) dengan persistensi `%APPDATA%\id.pens.smartergo\config.json`
-            - Window Pengaturan terpisah & status tray dinamis (Vital/Ergo aktif atau menunggu)
-            - Pop-up alarm frameless always-on-top (`alarm.html`), `ack_alarm` optimistis, cooldown episode 3 detik, dan notifikasi toast Windows
-            - Deteksi perangkat virtual (`Virtual_`) untuk pengujian bersama `Smart Ergo Simulasi`
+            - Ubah default `broker_host` ke `20.205.43.97:1883` (Mosquitto VM pribadi)
+            - Seluruh fitur rilis `1.0.0` (dashboard offline-safe, backend MQTT latar, pengaturan, pop-up alarm always-on-top, toast Windows)
 
             **Integritas:** installer unsigned (normal untuk proyek akademik).
             Verifikasi file dengan hash SHA-256 pada `checksums.txt`.

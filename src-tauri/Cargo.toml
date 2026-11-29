@@ -1,6 +1,6 @@
 [package]
 name = "smart-ergo"
-version = "1.0.0"
+version = "1.0.1"
 description = "Smart Ergo — GUI kendali & telemetri (Kelompok 2, Workshop Mikrokontroler Lanjut, PENS)"
 authors = ["Kelompok 2 PENS"]
 edition = "2021"
