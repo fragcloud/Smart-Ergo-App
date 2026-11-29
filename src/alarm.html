@@ -29,12 +29,12 @@
   }
   .frame {
     height: 100%;
-    padding: 22px;
+    padding: 20px;
     border: 2px solid var(--alarm);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 14px;
+    gap: 12px;
     background: radial-gradient(circle at top right, rgba(255, 123, 114, .16), transparent 60%), var(--bg);
   }
   .top {
@@ -80,39 +80,45 @@
     white-space: nowrap;
   }
   h1 {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 700;
     letter-spacing: -.02em;
     line-height: 1.2;
-    margin-bottom: 6px;
+    margin-top: 8px;
+    margin-bottom: 4px;
   }
   .reason {
-    font-size: 13.5px;
+    font-size: 13px;
     color: var(--muted);
     line-height: 1.45;
   }
   .metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 9px;
   }
   .metric {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 10px;
-    padding: 10px 12px;
+    padding: 9px 12px;
+  }
+  .metric[data-bad="1"] {
+    border-color: var(--alarm);
+    background: rgba(255, 123, 114, .14);
   }
   .metric-k {
-    font: 600 10.5px var(--mono);
+    font: 600 10px var(--mono);
     text-transform: uppercase;
     letter-spacing: .06em;
     color: var(--muted);
-    margin-bottom: 3px;
+    margin-bottom: 2px;
   }
   .metric-v {
-    font: 600 18px var(--mono);
+    font: 600 17px var(--mono);
     color: var(--text);
   }
+  .metric[data-bad="1"] .metric-v { color: var(--alarm); }
   .offline-note {
     display: none;
     font-size: 12px;
@@ -125,7 +131,7 @@
   .offline-note.show { display: block; }
   .btn-ack {
     width: 100%;
-    min-height: 46px;
+    min-height: 44px;
     border: 1px solid rgba(255, 123, 114, .7);
     border-radius: 10px;
     background: var(--alarm);
@@ -148,19 +154,27 @@
   <main class="frame">
     <div>
       <div class="top">
-        <span class="badge" id="badge" data-test="0">Alarm Ergonomi</span>
-        <span class="dev" id="devName">Node Ergo</span>
+        <span class="badge" id="badge" data-test="0">Alarm Smart Ergo</span>
+        <span class="dev" id="devName">Smart Ergo</span>
       </div>
-      <h1 id="title">Postur / Jarak Tidak Aman</h1>
-      <p class="reason" id="reasonText">Parameter ergonomi melewati ambang batas.</p>
+      <h1 id="title">Parameter Melewati Ambang</h1>
+      <p class="reason" id="reasonText">Parameter vital atau ergonomi melewati ambang batas.</p>
     </div>
 
     <div class="metrics">
-      <div class="metric">
+      <div class="metric" id="mBpm" data-bad="0">
+        <div class="metric-k">Detak jantung</div>
+        <div class="metric-v" id="valBpm">-- bpm</div>
+      </div>
+      <div class="metric" id="mSpo2" data-bad="0">
+        <div class="metric-k">Saturasi SpO₂</div>
+        <div class="metric-v" id="valSpo2">-- %</div>
+      </div>
+      <div class="metric" id="mJarak" data-bad="0">
         <div class="metric-k">Jarak pandang</div>
         <div class="metric-v" id="valJarak">-- cm</div>
       </div>
-      <div class="metric">
+      <div class="metric" id="mAccel" data-bad="0">
         <div class="metric-k">Kemiringan X</div>
         <div class="metric-v" id="valAccel">-- m/s²</div>
       </div>
@@ -184,24 +198,33 @@ const $ = (id) => document.getElementById(id);
 function paint(st) {
   if (!st) return;
   const isTest = !!st.is_test;
-  const online = !!st.ergo_online && !!st.broker_connected;
+  const ergoOnline = !!st.ergo_online && !!st.broker_connected;
 
   $('badge').dataset.test = isTest ? '1' : '0';
-  $('badge').textContent = isTest ? 'Uji Alarm' : 'Alarm Ergonomi';
-  $('devName').textContent = st.device || 'Node Ergo';
-  $('title').textContent = isTest ? 'Uji Pop-up Alarm' : 'Postur / Jarak Tidak Aman';
-  $('reasonText').textContent = st.reason || 'Parameter ergonomi melewati ambang batas.';
+  $('badge').textContent = isTest ? 'Uji Alarm' : 'Alarm Smart Ergo';
+  $('devName').textContent = st.device || 'Smart Ergo';
+  $('title').textContent = isTest ? 'Uji Pop-up Alarm' : 'Parameter Melewati Ambang';
+  $('reasonText').textContent = st.reason || 'Parameter melewati ambang batas.';
 
+  $('valBpm').textContent = (typeof st.bpm === 'number' && Number.isFinite(st.bpm) && st.bpm > 0)
+    ? st.bpm.toFixed(1) + ' bpm' : '-- bpm';
+  $('valSpo2').textContent = (typeof st.spo2 === 'number' && Number.isFinite(st.spo2) && st.spo2 > 0)
+    ? st.spo2.toFixed(1) + ' %' : '-- %';
   $('valJarak').textContent = (typeof st.jarak === 'number' && Number.isFinite(st.jarak))
     ? st.jarak.toFixed(1) + ' cm' : 'N/A';
   $('valAccel').textContent = (typeof st.accel_x === 'number' && Number.isFinite(st.accel_x))
     ? st.accel_x.toFixed(2) + ' m/s²' : '-- m/s²';
 
-  const showOffline = !isTest && !online;
+  $('mBpm').dataset.bad = st.bpm_bad ? '1' : '0';
+  $('mSpo2').dataset.bad = st.spo2_bad ? '1' : '0';
+  $('mJarak').dataset.bad = st.jarak_bad ? '1' : '0';
+  $('mAccel').dataset.bad = st.accel_bad ? '1' : '0';
+
+  const showOffline = !isTest && !ergoOnline;
   $('offlineNote').classList.toggle('show', showOffline);
   $('btnAck').dataset.offline = showOffline ? '1' : '0';
   $('btnAck').textContent = isTest ? 'Tutup Uji Alarm'
-    : showOffline ? 'Tutup (MCU Offline)' : 'Matikan Alarm';
+    : showOffline ? 'Tutup (Ergo Offline)' : 'Matikan Alarm';
 
   $('btnAck').focus();
 }

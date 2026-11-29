@@ -619,7 +619,7 @@ footer.exec code{font-family:var(--mono)}
 </main>
 
 <footer class="exec">
-  <span>Kelompok 2 · Workshop Mikrokontroler Lanjut · PENS · v1.0.1</span>
+  <span>Kelompok 2 · Workshop Mikrokontroler Lanjut · PENS · v1.1.0</span>
   <span>Topik <code id="footTopic">pens/uC2/smartergo/{vital,ergo,cmd,ack}</code> · QoS 0</span>
 </footer>
 
@@ -657,6 +657,7 @@ const S = {
   ok: 0,
   bad: 0,
   alarmCount: 0,
+  alarmEnabled: true,
   inAlarm: false,
   paused: false,
   filter: 'all',
@@ -719,6 +720,34 @@ function paintThresholds() {
 function saveThresholds() {
   try { localStorage.setItem(CFG.lsThresh, JSON.stringify(th)); } catch (e) {}
 }
+function syncThresholdsToBackend() {
+  if (!invoke) return;
+  invoke('save_thresholds', {
+    thresholds: {
+      jarak: th.jarak,
+      accel: th.accel,
+      bpm_min: th.bpmMin,
+      bpm_max: th.bpmMax,
+      spo2: th.spo2,
+    },
+  }).catch(() => {});
+}
+function applyConfig(cfg) {
+  if (!cfg) return;
+  S.alarmEnabled = cfg.alarm_enabled !== false;
+  if (cfg.thresholds) {
+    const t = cfg.thresholds;
+    if (Number.isFinite(+t.jarak)) th.jarak = +t.jarak;
+    if (Number.isFinite(+t.accel)) th.accel = +t.accel;
+    if (Number.isFinite(+t.bpm_min)) th.bpmMin = +t.bpm_min;
+    if (Number.isFinite(+t.bpm_max)) th.bpmMax = +t.bpm_max;
+    if (Number.isFinite(+t.spo2)) th.spo2 = +t.spo2;
+    saveThresholds();
+    paintThresholds();
+  }
+  if (S.lastPacket) evaluate(S.lastPacket, false);
+  else $('alertTally').textContent = `Alarm: ${S.alarmCount}${S.alarmEnabled ? '' : ' · OFF'}`;
+}
 ['inJarak', 'inAccel', 'inBpmMin', 'inBpmMax', 'inSpo2'].forEach(id => {
   $(id).addEventListener('change', () => {
     const v = parseFloat($(id).value);
@@ -728,6 +757,7 @@ function saveThresholds() {
     if (th.bpmMax <= th.bpmMin) th.bpmMax = th.bpmMin + 1;
     saveThresholds();
     paintThresholds();
+    syncThresholdsToBackend();
     if (S.lastPacket) evaluate(S.lastPacket, false);
   });
 });
@@ -735,6 +765,7 @@ $('btnResetThresh').addEventListener('click', () => {
   th = { ...DEFAULTS };
   saveThresholds();
   paintThresholds();
+  syncThresholdsToBackend();
   if (S.lastPacket) evaluate(S.lastPacket, false);
 });
 
@@ -922,16 +953,16 @@ function evaluate(d, count = true) {
 
   const bar = $('alertBar');
   if (why.length) {
-    if (count && !S.inAlarm) S.alarmCount++;
+    if (count && !S.inAlarm && S.alarmEnabled) S.alarmCount++;
     S.inAlarm = true;
-    bar.dataset.state = 'err';
-    $('alertText').textContent = 'Alarm ergonomi — ' + why.join(' · ');
+    bar.dataset.state = S.alarmEnabled ? 'err' : 'warn';
+    $('alertText').textContent = (S.alarmEnabled ? 'Alarm aktif — ' : 'Melewati ambang (Mode alarm OFF) — ') + why.join(' · ');
   } else if (S.lastVital || S.lastErgo) {
     S.inAlarm = false;
     bar.dataset.state = 'ok';
     $('alertText').textContent = 'Semua parameter dalam rentang normal.';
   }
-  $('alertTally').textContent = `Alarm: ${S.alarmCount}`;
+  $('alertTally').textContent = `Alarm: ${S.alarmCount}${S.alarmEnabled ? '' : ' · OFF'}`;
   return { isAlarm: why.length > 0, why, flags };
 }
 
@@ -1123,6 +1154,10 @@ function paintBrokerStatus(snap) {
   const [st, txt] = map[snap.state] || ['warn', 'Broker: ' + snap.state];
   setBroker(st, txt);
 
+  if (snap.alarm_enabled !== undefined) {
+    S.alarmEnabled = !!snap.alarm_enabled;
+    $('alertTally').textContent = `Alarm: ${S.alarmCount}${S.alarmEnabled ? '' : ' · OFF'}`;
+  }
   if (!snap.vital_online && S.lastVital) {
     $('sigVital').dataset.state = 'err';
     $('sigVital').textContent = 'Vital: terputus';
@@ -1213,6 +1248,7 @@ $('btnThr').addEventListener('click', () => {
   th.bpmMax = v;
   saveThresholds();
   paintThresholds();
+  syncThresholdsToBackend();
   sendCmd('thr_bpm', v, `ambang BPM ${v}`);
 });
 $('btnRate').addEventListener('click', () => {
@@ -1274,7 +1310,11 @@ async function init() {
   }
 
   try {
-    const snap = await invoke('get_mqtt_status');
+    const [cfg, snap] = await Promise.all([
+      invoke('get_config'),
+      invoke('get_mqtt_status'),
+    ]);
+    applyConfig(cfg);
     if (snap.last_vital_raw) {
       ingest(snap.last_vital_raw, true);
       if (snap.last_vital_ms) S.lastVital = snap.last_vital_ms;
@@ -1288,6 +1328,7 @@ async function init() {
 
   if (listen) {
     await listen('mqtt-status', (ev) => paintBrokerStatus(ev.payload));
+    await listen('config-updated', (ev) => applyConfig(ev.payload));
     await listen('mqtt-cmd-sent', (ev) => {
       const c = ev.payload?.cmd;
       if (!c) return;

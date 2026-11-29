@@ -3,7 +3,7 @@
 mod config;
 mod mqtt;
 
-use config::AppConfig;
+use config::{AppConfig, BrokerSettingsInput, Thresholds};
 use mqtt::{AlarmPayload, MqttManager, MqttStatusSnapshot, TrayUi};
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
@@ -17,7 +17,7 @@ const ALARM_WINDOW: &str = "alarm";
 
 struct AppState {
     mqtt: MqttManager,
-    _tray_ui: TrayUi,
+    tray_ui: TrayUi,
 }
 
 fn show_window(app: &AppHandle, label: &str) {
@@ -34,7 +34,6 @@ fn open_settings(app: &AppHandle) {
         let _ = w.emit("settings-refresh", ());
         return;
     }
-    // Fallback bila window belum ada: bangun di thread terpisah agar tidak deadlock WebView2.
     let handle = app.clone();
     std::thread::spawn(move || {
         let win = WebviewWindowBuilder::new(
@@ -43,8 +42,8 @@ fn open_settings(app: &AppHandle) {
             WebviewUrl::App("settings.html".into()),
         )
         .title("Pengaturan Smart Ergo")
-        .inner_size(520.0, 620.0)
-        .min_inner_size(480.0, 540.0)
+        .inner_size(520.0, 660.0)
+        .min_inner_size(480.0, 580.0)
         .resizable(true)
         .center()
         .build();
@@ -63,17 +62,53 @@ async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
 async fn save_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    cfg: AppConfig,
+    cfg: BrokerSettingsInput,
 ) -> Result<AppConfig, String> {
-    let saved = config::save(&app, cfg)?;
-    state.mqtt.apply_config(saved.clone()).await;
+    let current = state.mqtt.get_config().await;
+    let reconnect = current.broker_host != cfg.broker_host.trim()
+        || current.broker_port != cfg.broker_port
+        || current.base_topic != cfg.base_topic.trim().trim_matches('/')
+        || current.client_id != cfg.client_id.trim();
+
+    let merged = AppConfig {
+        broker_host: cfg.broker_host,
+        broker_port: cfg.broker_port,
+        base_topic: cfg.base_topic,
+        client_id: cfg.client_id,
+        alarm_enabled: cfg.alarm_enabled,
+        thresholds: current.thresholds,
+    };
+    let saved = config::save(&app, merged)?;
+    state
+        .mqtt
+        .apply_config(&app, &state.tray_ui, saved.clone(), reconnect)
+        .await;
+    let _ = app.emit("config-updated", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn save_thresholds(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thresholds: Thresholds,
+) -> Result<AppConfig, String> {
+    let mut current = state.mqtt.get_config().await;
+    current.thresholds = thresholds;
+    let saved = config::save(&app, current)?;
+    state.mqtt.apply_thresholds(&app, saved.thresholds.clone()).await;
+    let _ = app.emit("config-updated", &saved);
     Ok(saved)
 }
 
 #[tauri::command]
 async fn reset_config(app: AppHandle, state: State<'_, AppState>) -> Result<AppConfig, String> {
     let saved = config::save(&app, AppConfig::default())?;
-    state.mqtt.apply_config(saved.clone()).await;
+    state
+        .mqtt
+        .apply_config(&app, &state.tray_ui, saved.clone(), true)
+        .await;
+    let _ = app.emit("config-updated", &saved);
     Ok(saved)
 }
 
@@ -121,6 +156,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            save_thresholds,
             reset_config,
             get_mqtt_status,
             reconnect_mqtt,
@@ -130,7 +166,6 @@ fn main() {
             open_settings_window,
         ])
         .setup(|app| {
-            // Dashboard default 1440x900 (logis), tetapi jangan melebihi work area monitor.
             if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
                 if let Ok(Some(mon)) = w.current_monitor() {
                     let area = mon.work_area().size.to_logical::<u32>(mon.scale_factor());
@@ -175,7 +210,14 @@ fn main() {
                             mgr.trigger_test_alarm(&handle).await;
                         });
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let handle = app.clone();
+                        let mgr = app.state::<AppState>().mqtt.clone();
+                        tauri::async_runtime::spawn(async move {
+                            mgr.shutdown_alarm().await;
+                            handle.exit(0);
+                        });
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -199,7 +241,7 @@ fn main() {
 
             app.manage(AppState {
                 mqtt: mqtt_mgr.clone(),
-                _tray_ui: tray_ui.clone(),
+                tray_ui: tray_ui.clone(),
             });
 
             mqtt::spawn_worker(app.handle().clone(), mqtt_mgr, tray_ui);
@@ -207,7 +249,6 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Menutup dashboard/pengaturan = sembunyikan; alarm hanya ditutup lewat tombol ACK.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if matches!(window.label(), MAIN_WINDOW | SETTINGS_WINDOW) {
                     api.prevent_close();

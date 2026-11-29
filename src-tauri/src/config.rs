@@ -8,13 +8,37 @@ pub const DEFAULT_HOST: &str = "20.205.43.97";
 pub const DEFAULT_PORT: u16 = 1883;
 pub const DEFAULT_BASE_TOPIC: &str = "pens/uC2/smartergo";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Thresholds {
+    pub jarak: f64,
+    pub accel: f64,
+    pub bpm_min: f64,
+    pub bpm_max: f64,
+    pub spo2: f64,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            jarak: 30.0,
+            accel: 2.0,
+            bpm_min: 60.0,
+            bpm_max: 100.0,
+            spo2: 95.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppConfig {
     pub broker_host: String,
     pub broker_port: u16,
     pub base_topic: String,
     pub client_id: String,
+    pub alarm_enabled: bool,
+    pub thresholds: Thresholds,
 }
 
 impl Default for AppConfig {
@@ -24,8 +48,19 @@ impl Default for AppConfig {
             broker_port: DEFAULT_PORT,
             base_topic: DEFAULT_BASE_TOPIC.to_string(),
             client_id: generate_client_id(),
+            alarm_enabled: true,
+            thresholds: Thresholds::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BrokerSettingsInput {
+    pub broker_host: String,
+    pub broker_port: u16,
+    pub base_topic: String,
+    pub client_id: String,
+    pub alarm_enabled: bool,
 }
 
 pub fn generate_client_id() -> String {
@@ -38,13 +73,29 @@ pub fn generate_client_id() -> String {
     format!("SmartErgoApp_{suffix:04x}")
 }
 
+pub fn validate_thresholds(mut th: Thresholds) -> Result<Thresholds, String> {
+    let vals = [th.jarak, th.accel, th.bpm_min, th.bpm_max, th.spo2];
+    if vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+        return Err("Nilai ambang harus berupa angka positif.".into());
+    }
+    th.jarak = th.jarak.clamp(5.0, 200.0);
+    th.accel = th.accel.clamp(0.2, 20.0);
+    th.bpm_min = th.bpm_min.clamp(30.0, 150.0);
+    th.bpm_max = th.bpm_max.clamp(40.0, 220.0);
+    if th.bpm_max <= th.bpm_min {
+        th.bpm_max = th.bpm_min + 1.0;
+    }
+    th.spo2 = th.spo2.clamp(70.0, 100.0);
+    Ok(th)
+}
+
 pub fn validate_and_normalize(mut cfg: AppConfig) -> Result<AppConfig, String> {
     cfg.broker_host = cfg.broker_host.trim().to_string();
     if cfg.broker_host.is_empty() {
         return Err("Host broker tidak boleh kosong.".into());
     }
     if cfg.broker_host.contains("://") || cfg.broker_host.contains('/') {
-        return Err("Host broker cukup nama domain/IP tanpa skema (contoh: broker.hivemq.com).".into());
+        return Err("Host broker cukup nama domain/IP tanpa skema (contoh: 20.205.43.97).".into());
     }
     if cfg.broker_host.chars().any(char::is_whitespace) {
         return Err("Host broker tidak boleh mengandung spasi.".into());
@@ -76,6 +127,7 @@ pub fn validate_and_normalize(mut cfg: AppConfig) -> Result<AppConfig, String> {
         return Err("Client ID maksimal 64 karakter dan tanpa spasi.".into());
     }
 
+    cfg.thresholds = validate_thresholds(cfg.thresholds)?;
     Ok(cfg)
 }
 
